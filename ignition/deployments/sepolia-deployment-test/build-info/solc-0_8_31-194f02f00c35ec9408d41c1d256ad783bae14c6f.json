@@ -1,0 +1,43 @@
+{
+  "_format": "hh3-sol-build-info-1",
+  "id": "solc-0_8_31-194f02f00c35ec9408d41c1d256ad783bae14c6f",
+  "solcVersion": "0.8.31",
+  "solcLongVersion": "0.8.31-pre.1+commit.b59566f6",
+  "userSourceNameMap": {
+    "contracts/FundMe.sol": "project/contracts/FundMe.sol"
+  },
+  "input": {
+    "language": "Solidity",
+    "settings": {
+      "optimizer": {
+        "enabled": true,
+        "runs": 200
+      },
+      "outputSelection": {
+        "*": {
+          "": [
+            "ast"
+          ],
+          "*": [
+            "abi",
+            "evm.bytecode",
+            "evm.deployedBytecode",
+            "evm.methodIdentifiers",
+            "metadata"
+          ]
+        }
+      },
+      "remappings": [
+        "project/:@chainlink/contracts/=npm/@chainlink/contracts@1.5.0/"
+      ]
+    },
+    "sources": {
+      "npm/@chainlink/contracts@1.5.0/src/v0.8/shared/interfaces/AggregatorV3Interface.sol": {
+        "content": "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.0;\n\n// solhint-disable-next-line interface-starts-with-i\ninterface AggregatorV3Interface {\n  function decimals() external view returns (uint8);\n\n  function description() external view returns (string memory);\n\n  function version() external view returns (uint256);\n\n  function getRoundData(\n    uint80 _roundId\n  ) external view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound);\n\n  function latestRoundData()\n    external\n    view\n    returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound);\n}\n"
+      },
+      "project/contracts/FundMe.sol": {
+        "content": "//SPDX-License-Identifier: MIT\r\n\r\npragma solidity ^0.8.30;\r\nimport {AggregatorV3Interface} from \"@chainlink/contracts/src/v0.8/shared/interfaces/AggregatorV3Interface.sol\";\r\n\r\n//1.create a payment collection function\r\n//2.Record investors and view related info\r\n//3. During the lock-up period, if the receips reach the target value, the manufacturer can withdraw funds.\r\n//4. if the receips don't reach the target value, investors will receive a refund after the lock-up period.\r\n\r\ncontract FundMe{\r\n    mapping(address => uint256) public fundsToAmount;\r\n    uint256 constant MINIMUN_VALUE = 1 * 10 ** 18; //usd\r\n\r\n    AggregatorV3Interface internal dataFeed;\r\n\r\n    uint256 constant TARGET_FUND = 3 * 10 ** 18;\r\n    address public owner;\r\n\r\n    uint256 deploymentTimestamp;\r\n    uint256 lockUp;\r\n    address ERC20Addr;\r\n\r\n    bool public getFundSucess = false;\r\n\r\n    constructor(uint256 _lockup){\r\n        dataFeed = AggregatorV3Interface(0x694AA1769357215DE4FAC081bf1f309aDC325306);\r\n        owner = msg.sender;\r\n        deploymentTimestamp = block.timestamp;\r\n        lockUp = _lockup;\r\n    }\r\n\r\n\r\n    function Fund() external payable{\r\n        require(convertEthToUsd(msg.value) >= MINIMUN_VALUE, \"send at least 1 ETH\");\r\n        require(block.timestamp < deploymentTimestamp + lockUp, \"Lockup period has ended\");\r\n        fundsToAmount[msg.sender] = msg.value;\r\n    }\r\n\r\n      /**\r\n   * Returns the latest answer.\r\n   */\r\n  function getChainlinkDataFeedLatestAnswer() public view returns (int256) {\r\n    // prettier-ignore\r\n    (\r\n      /* uint80 roundId */\r\n      ,\r\n      int256 answer,\r\n      /*uint256 startedAt*/\r\n      ,\r\n      /*uint256 updatedAt*/\r\n      ,\r\n      /*uint80 answeredInRound*/\r\n    ) = dataFeed.latestRoundData();\r\n    return answer;\r\n  }\r\n\r\n  function convertEthToUsd(uint256 ethAmount) internal view returns (uint256) {\r\n    uint256 ethPrice = uint256(getChainlinkDataFeedLatestAnswer());\r\n    return ethAmount * ethPrice/(10 ** 8);\r\n  }\r\n\r\n  function setFunderToMount(address _Addr, uint256 _AmountUpToDate) external {\r\n    require(msg.sender == ERC20Addr, \"You don't have permission to call this function.\");\r\n    fundsToAmount[_Addr] = _AmountUpToDate;\r\n  }\r\n\r\n  function setERC20Addr(address _ERC20Addr) public onlyOwner{\r\n    ERC20Addr = _ERC20Addr;\r\n  }\r\n\r\n  function getFund() external windowClosed onlyOwner{\r\n    require(convertEthToUsd(address(this).balance) >= TARGET_FUND, \"Target hasn't been reached\");\r\n   \r\n    payable(msg.sender).transfer(address(this).balance);\r\n\r\n    // bool success = payable(msg.sender).send(address(this).balance);\r\n    // require(success, \"transfer get failed.\");\r\n\r\n    // bool success;\r\n    // (success,) = payable(msg.sender).call{value: address(this).balance}(\"\");\r\n    fundsToAmount[msg.sender] = 0;\r\n    getFundSucess = true;\r\n  }\r\n\r\n  function refund() external windowClosed{\r\n    require(convertEthToUsd(address(this).balance) < TARGET_FUND, \"Target has been reached\");\r\n    require(fundsToAmount[msg.sender] != 0, \"there is no fund for you!\");\r\n\r\n    \r\n    bool success;\r\n    (success,) = payable(msg.sender).call{value: fundsToAmount[msg.sender]}(\"\");\r\n    require(success, \"Transfer tx failed!\");\r\n\r\n    fundsToAmount[msg.sender] = 0;\r\n  }\r\n\r\n  modifier windowClosed(){\r\n    require(block.timestamp >= deploymentTimestamp + lockUp, \"Lockup period has not ended\");\r\n    _;\r\n  }\r\n\r\n  modifier onlyOwner(){\r\n    require(msg.sender == owner, \"This function can only be called by owner.\");\r\n    _;\r\n  }\r\n}"
+      }
+    }
+  }
+}
